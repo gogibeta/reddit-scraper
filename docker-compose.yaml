@@ -1,12 +1,9 @@
 services:
   reddit-scraper:
     build: .
-    restart: unless-stopped
     ports:
-      - "8000:8000"
-    shm_size: "1gb"              # Chrome needs more shared memory than Docker's 64 MB default
+      - "${PORT:-8000}:8000"
     environment:
-      - PORT=8000
-      # Needed from cloud / datacenter IPs (Reddit walls them for comment pages) and above
-      # ~100 requests per 10 minutes (Reddit's per-IP limit): a rotating residential proxy.
-      # - REDDIT_PROXY=http://user:pass@host:port
+      PORT: "8000"
+      REDDIT_PROXY: "${REDDIT_PROXY:-}"
+    restart: unless-stopped

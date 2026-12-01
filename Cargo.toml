@@ -1,0 +1,38 @@
+[package]
+name = "reddit-scraper"
+version = "2.0.0"
+edition = "2021"
+description = "Ultra-fast, low-RAM Rust Reddit Scraper API server & CLI covering 40 Reddit endpoints."
+license = "MIT"
+repository = "https://github.com/gogibeta/reddit-scraper"
+keywords = ["reddit", "scraper", "api", "async", "rust", "low-memory"]
+categories = ["web-programming::http-server", "command-line-utilities"]
+
+[lib]
+name = "reddit_scraper"
+path = "src/lib.rs"
+
+[[bin]]
+name = "reddit-scraper"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.7", default-features = false, features = ["http1", "json", "query", "tokio"] }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures-util = "0.3"
+regex = { version = "1.11", default-features = false, features = ["std", "perf", "unicode-case"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "brotli", "deflate"] }
+scraper = "0.21"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.41", default-features = false, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+url = "2.5"
+uuid = { version = "1.11", default-features = false, features = ["v4"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

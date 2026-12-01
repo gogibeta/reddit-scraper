@@ -1,14 +1,4 @@
-content/
-
-__pycache__/
-*.py[cod]
-.pytest_cache/
-
+/target
 .env
-.venv
-env/
-venv/
-
-/output/
-/debug/
-**/.DS_Store
+output/
+.DS_Store
