@@ -97,7 +97,7 @@ pub fn resolve_subreddit(raw: &str) -> Result<SubredditRef> {
         }
     }
     let trimmed = text.trim_matches('/');
-    let stripped = if trimmed.len() >= 2 && trimmed[..2].eq_ignore_ascii_case("r/") {
+    let stripped = if trimmed.get(..2).map(|p| p.eq_ignore_ascii_case("r/")).unwrap_or(false) {
         trimmed[2..].trim_matches('/')
     } else {
         trimmed
@@ -139,11 +139,20 @@ pub fn resolve_post(raw: &str) -> Result<PostRef> {
         };
         // Share link: /r/<sub>/s/<token>
         if parts.len() >= 4 && parts[0].eq_ignore_ascii_case("r") && parts[2].eq_ignore_ascii_case("s") {
-            return Ok(PostRef {
-                id: None,
-                share: Some(format!("/r/{}/s/{}", parts[1], parts[3])),
-                subreddit: sub,
-            });
+            let sub_seg = &parts[1];
+            let tok_seg = &parts[3];
+            if re_sub().is_match(sub_seg)
+                && !tok_seg.is_empty()
+                && tok_seg.len() <= 32
+                && tok_seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            {
+                return Ok(PostRef {
+                    id: None,
+                    share: Some(format!("/r/{}/s/{}", sub_seg, tok_seg)),
+                    subreddit: sub,
+                });
+            }
+            return Err(ScraperError::BadRequest(format!("invalid share link '{}'", raw)));
         }
         // /comments/<id> or /r/<sub>/comments/<id> or /gallery/<id>
         for (i, seg) in parts.iter().enumerate() {
@@ -179,9 +188,9 @@ pub fn resolve_user(raw: &str) -> Result<UserRef> {
         }
     }
     let trimmed = text.trim_matches('/');
-    let stripped = if trimmed.len() >= 2 && trimmed[..2].eq_ignore_ascii_case("u/") {
+    let stripped = if trimmed.get(..2).map(|p| p.eq_ignore_ascii_case("u/")).unwrap_or(false) {
         trimmed[2..].trim_matches('/')
-    } else if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("user/") {
+    } else if trimmed.get(..5).map(|p| p.eq_ignore_ascii_case("user/")).unwrap_or(false) {
         trimmed[5..].trim_matches('/')
     } else {
         trimmed
@@ -208,7 +217,7 @@ pub fn resolve_comment(raw: &str) -> Result<CommentRef> {
         for (i, seg) in parts.iter().enumerate() {
             if seg.eq_ignore_ascii_case("comments") && i + 1 < parts.len() {
                 let post_id = parts[i + 1].to_lowercase();
-                if i + 3 < parts.len() {
+                if re_id36().is_match(&post_id) && i + 3 < parts.len() {
                     let cid = parts[i + 3].to_lowercase();
                     if re_id36().is_match(&cid) {
                         return Ok(CommentRef { id: cid, post_id: Some(post_id) });

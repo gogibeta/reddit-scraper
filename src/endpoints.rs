@@ -8,6 +8,43 @@ use std::collections::{BTreeMap, HashMap};
 
 const FANOUT_CONCURRENCY: usize = 6;
 
+fn safe_listing_sort(raw: Option<&str>) -> &'static str {
+    match raw.map(|s| s.to_lowercase()).as_deref() {
+        Some("hot") => "hot",
+        Some("new") => "new",
+        Some("top") => "top",
+        Some("rising") => "rising",
+        Some("controversial") => "controversial",
+        _ => "hot",
+    }
+}
+
+fn validate_wiki_page(page: &str) -> Result<String> {
+    if page.is_empty()
+        || page.len() > 128
+        || page.starts_with('/')
+        || page.contains("..")
+        || !page
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'/')
+    {
+        return Err(ScraperError::BadRequest(format!("invalid wiki page: '{}'", page)));
+    }
+    Ok(page.to_string())
+}
+
+fn validate_topic_slug(topic: &str) -> Result<String> {
+    if topic.is_empty()
+        || topic.len() > 64
+        || !topic
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(ScraperError::BadRequest(format!("invalid topic: '{}'", topic)));
+    }
+    Ok(topic.to_string())
+}
+
 fn q_str<'a>(q: &'a HashMap<String, String>, key: &str) -> Option<&'a str> {
     q.get(key).map(|s| s.trim()).filter(|s| !s.is_empty())
 }
@@ -323,7 +360,7 @@ pub async fn search_users(client: &RedditClient, q: &HashMap<String, String>) ->
 
 pub async fn subreddits_posts(client: &RedditClient, q: &HashMap<String, String>) -> Result<Value> {
     let name = resolve_sub_name(client, q_req(q, "subreddit")?).await?;
-    let sort = q_str(q, "sort").unwrap_or("hot");
+    let sort = safe_listing_sort(q_str(q, "sort"));
     let mut params = page_params(q, 25);
     if let Some(t) = q_str(q, "time") {
         params.push(("t", t.into()));
@@ -390,7 +427,8 @@ pub async fn subreddits_rules(client: &RedditClient, q: &HashMap<String, String>
 
 pub async fn subreddits_wiki(client: &RedditClient, q: &HashMap<String, String>) -> Result<Value> {
     let name = resolve_sub_name(client, q_req(q, "subreddit")?).await?;
-    if let Some(page) = q_str(q, "page") {
+    if let Some(raw_page) = q_str(q, "page") {
+        let page = validate_wiki_page(raw_page)?;
         let val = client.get_json(&format!("/r/{}/wiki/{}", name, page), &[]).await?;
         let d = unwrap_data(&val);
         Ok(json!({
@@ -488,7 +526,7 @@ pub async fn subreddits_batch(client: &RedditClient, q: &HashMap<String, String>
 
 pub async fn subreddits_leaderboard(client: &RedditClient, q: &HashMap<String, String>) -> Result<Value> {
     let path = match q_str(q, "topic") {
-        Some(t) => format!("/explore/{}/", t),
+        Some(t) => format!("/explore/{}/", validate_topic_slug(t)?),
         None => "/explore/".into(),
     };
     let html = client.get_www(&path, &[]).await?;
@@ -624,7 +662,7 @@ pub async fn users_batch(client: &RedditClient, q: &HashMap<String, String>) -> 
 // ---- FEEDS (3) -----------------------------------------------------------------------------
 
 pub async fn feeds_popular(client: &RedditClient, q: &HashMap<String, String>) -> Result<Value> {
-    let sort = q_str(q, "sort").unwrap_or("hot");
+    let sort = safe_listing_sort(q_str(q, "sort"));
     let mut params = page_params(q, 25);
     params.push(("geo_filter", q_str(q, "country").unwrap_or("GLOBAL").to_uppercase()));
     if let Some(t) = q_str(q, "time") {
@@ -635,7 +673,7 @@ pub async fn feeds_popular(client: &RedditClient, q: &HashMap<String, String>) -
 }
 
 pub async fn feeds_all(client: &RedditClient, q: &HashMap<String, String>) -> Result<Value> {
-    let sort = q_str(q, "sort").unwrap_or("hot");
+    let sort = safe_listing_sort(q_str(q, "sort"));
     let mut params = page_params(q, 25);
     if let Some(t) = q_str(q, "time") {
         params.push(("t", t.into()));
