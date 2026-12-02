@@ -39,7 +39,7 @@ async fn main() {
             match dispatch_cli_endpoint(&client, path, &q).await {
                 Ok(v) => println!("{}", serde_json::to_string_pretty(&v).unwrap()),
                 Err(e) => {
-                    eprintln!("{{\"error\":\"{}\"}}", e);
+                    eprintln!("{}", serde_json::json!({ "error": e.to_string() }));
                     std::process::exit(1);
                 }
             }

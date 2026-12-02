@@ -13,6 +13,27 @@ const REDDIT_CLIENT_ID: &str = "ohXpoqrZYub1kg";
 const REDDIT_APP_UA: &str = "Reddit/Version 2025.20.0/Build 2352930/Android 14";
 const TOKEN_TTL_SECS: u64 = 82_800; // 23h
 const MAX_RETRIES: usize = 3;
+const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+async fn read_text_capped(mut resp: reqwest::Response, max_bytes: usize) -> Result<String> {
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| ScraperError::Upstream(e.to_string()))?
+    {
+        let remaining = max_bytes.saturating_sub(buf.len());
+        if remaining == 0 {
+            break;
+        }
+        let take = chunk.len().min(remaining);
+        buf.extend_from_slice(&chunk[..take]);
+        if buf.len() >= max_bytes {
+            break;
+        }
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
 
 struct CachedToken {
     token: String,
@@ -154,10 +175,7 @@ impl RedditClient {
                 continue;
             }
 
-            let text = resp
-                .text()
-                .await
-                .map_err(|e| ScraperError::Upstream(e.to_string()))?;
+            let text = read_text_capped(resp, MAX_RESPONSE_BYTES).await?;
             if text.contains("blocked by network security") || text.contains("Prove your humanity") {
                 self.invalidate_token().await;
                 last_err = ScraperError::Blocked(format!("network security wall on {}", path));
@@ -203,10 +221,7 @@ impl RedditClient {
                 tokio::time::sleep(Duration::from_secs((attempt as u64 + 1) * 2)).await;
                 continue;
             }
-            let html = resp
-                .text()
-                .await
-                .map_err(|e| ScraperError::Upstream(e.to_string()))?;
+            let html = read_text_capped(resp, MAX_RESPONSE_BYTES).await?;
             if html.contains("blocked by network security") || html.contains("Prove your humanity") {
                 self.invalidate_token().await;
                 last_err = ScraperError::Blocked(format!("wall on {}", path));
@@ -219,16 +234,45 @@ impl RedditClient {
     }
 
     pub async fn resolve_share_redirect(&self, share_path: &str) -> Result<String> {
-        let url = format!("{}{}", WWW, share_path);
-        let resp = self
-            .http
-            .get(&url)
-            .header("User-Agent", REDDIT_APP_UA)
-            .send()
-            .await
+        if !share_path.starts_with("/r/") || share_path.contains("..") {
+            return Err(ScraperError::BadRequest(format!("invalid share path {}", share_path)));
+        }
+        let no_redir = Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(REDDIT_APP_UA)
+            .build()
             .map_err(|e| ScraperError::Upstream(e.to_string()))?;
-        let final_url = resp.url().to_string();
-        let pr = crate::refs::resolve_post(&final_url)?;
+        let mut current = format!("{}{}", WWW, share_path);
+        for _ in 0..5 {
+            let resp = no_redir
+                .get(&current)
+                .header("User-Agent", REDDIT_APP_UA)
+                .send()
+                .await
+                .map_err(|e| ScraperError::Upstream(e.to_string()))?;
+            let status = resp.status().as_u16();
+            if [301, 302, 303, 307, 308].contains(&status) {
+                let Some(loc) = resp.headers().get("location").and_then(|v| v.to_str().ok()) else {
+                    break;
+                };
+                let base = url::Url::parse(&current).map_err(|e| ScraperError::Upstream(e.to_string()))?;
+                let next = base.join(loc).map_err(|e| ScraperError::Upstream(e.to_string()))?;
+                let host = next.host_str().unwrap_or("").to_lowercase();
+                if !(host == "reddit.com"
+                    || host.ends_with(".reddit.com")
+                    || host == "redd.it"
+                    || host.ends_with(".redd.it"))
+                {
+                    return Err(ScraperError::BadRequest("share redirect left reddit.com".into()));
+                }
+                current = next.to_string();
+                continue;
+            }
+            break;
+        }
+        let pr = crate::refs::resolve_post(&current)?;
         pr.id.ok_or_else(|| ScraperError::NotFound(format!("could not resolve share link {}", share_path)))
     }
 }
